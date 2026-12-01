@@ -5932,6 +5932,18 @@ async function saveOtpSettings() {
   // via approved Access Requests). Overrides only ever ADD access.
   function effectivePerms(role, doc) {
     const base = JSON.parse(JSON.stringify((role && role.permissions) || {}));
+    // [MULTI-ROLE] Union any ADDITIONAL roles assigned to this employee. A staff
+    // member can hold a primary role plus one or more extra roles (e.g. User
+    // Manager + Helper Manager); their access is the combined set. Extra roles
+    // only ever ADD module access — same additive model as the per-account
+    // overrides below — and super_admin is never stored here (excluded in the
+    // picker), so this cannot silently escalate to Super Admin.
+    const extraIds = (doc && Array.isArray(doc.extraRoleIds)) ? doc.extraRoleIds : [];
+    extraIds.forEach(rid => {
+      const er = RBAC.roleById(rid);
+      if (!er || er.isSuper || !er.permissions) return;
+      Object.keys(er.permissions).forEach(m => { base[m] = Object.assign({}, base[m] || {}, er.permissions[m]); });
+    });
     const ov = (doc && doc.permissionOverrides) || {};
     Object.keys(ov).forEach(m => { base[m] = Object.assign({}, base[m] || {}, ov[m]); });
     return base;
@@ -6238,7 +6250,8 @@ async function saveOtpSettings() {
               '<div class="user-info"><div class="user-name">' + esc(e.name || 'Unnamed') + '</div><div class="user-meta">' + esc(e.email) + '</div></div></div></td>' +
               '<td><code>' + esc(e.employeeId || '—') + '</code></td>' +
               '<td>' + esc(e.designation || '—') + '<div class="user-meta">' + esc(e.department || '') + '</div></td>' +
-              '<td>' + roleBadge(e.role) + '</td>' +
+              '<td><div style="display:flex;flex-wrap:wrap;gap:3px">' + roleBadge(e.role) +
+                ((Array.isArray(e.extraRoleIds) && e.extraRoleIds.length) ? e.extraRoleIds.map(roleBadge).join('') : '') + '</div></td>' +
               '<td>' + regionSummary(e.assignedRegions) + '</td>' +
               '<td>' + statusBadge + '</td>' +
               '<td>' + (e.lastLogin ? fDate(e.lastLogin) : '<span class="user-meta">Never</span>') + '</td>' +
@@ -6253,6 +6266,39 @@ async function saveOtpSettings() {
   function roleOptions(selected) {
     return RBAC.roles.map(r => '<option value="' + esc(r.id) + '"' + (r.id === selected ? ' selected' : '') + '>' + esc(r.label) + (r.builtin ? '' : ' (custom)') + '</option>').join('');
   }
+
+  // [MULTI-ROLE] Additional-roles picker. Lists every non-super role except the
+  // currently-selected primary; checked roles have their access combined with
+  // the primary. Super Admin is never offered (can't be stacked as an extra).
+  function extraRolesInner(primaryId, selected, disabled) {
+    selected = selected || [];
+    const opts = RBAC.roles.filter(r => !r.isSuper && r.id !== primaryId);
+    if (!opts.length) return '<div style="font-size:11px;color:var(--text-mute)">No additional roles available.</div>';
+    return opts.map(r =>
+      '<label style="display:flex;gap:6px;align-items:center;font-size:12px;padding:2px 0">' +
+      '<input type="checkbox" class="rbac-extra-role" value="' + esc(r.id) + '"' +
+      (selected.includes(r.id) ? ' checked' : '') + (disabled ? ' disabled' : '') + '/> ' +
+      esc(r.label) + (r.builtin ? '' : ' (custom)') + '</label>').join('');
+  }
+  function extraRolesPickerHtml(primaryId, selected, disabled) {
+    return '<div class="modal-field"><div class="modal-label">Additional roles (optional — access is combined)</div>' +
+      '<div id="rbac-extra-roles" style="max-height:150px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px">' +
+      extraRolesInner(primaryId, selected, disabled) + '</div>' +
+      '<div style="font-size:11px;color:var(--text-mute);margin-top:4px">Give one person more than one role — e.g. User Manager + Helper Manager. The primary role above is always included; Super Admin can\'t be added here.</div></div>';
+  }
+  function readExtraRoles() {
+    const primary = (document.getElementById('rbac-f-role') || {}).value;
+    return Array.from(document.querySelectorAll('.rbac-extra-role:checked'))
+      .map(c => c.value).filter(v => v && v !== primary);
+  }
+  // Re-render the extra-role list when the primary role changes, so the chosen
+  // primary drops out of the list while keeping the other ticks intact.
+  window.rbacRefreshExtraRoles = function () {
+    const cont = document.getElementById('rbac-extra-roles'); if (!cont) return;
+    const primary = (document.getElementById('rbac-f-role') || {}).value;
+    const checked = Array.from(cont.querySelectorAll('.rbac-extra-role:checked')).map(c => c.value);
+    cont.innerHTML = extraRolesInner(primary, checked, cont.getAttribute('data-disabled') === '1');
+  };
   function regionPickerHtml(regions) {
     regions = regions || { states: [], districts: [] };
     const states = statesList();
@@ -6277,7 +6323,8 @@ async function saveOtpSettings() {
       mfInput('Phone', 'rbac-f-phone') +
       mfInput('Designation', 'rbac-f-desig') + mfInput('Department', 'rbac-f-dept') +
       mfInput('Profile Picture URL', 'rbac-f-photo') +
-      '<div class="modal-field"><div class="modal-label">Role *</div><select id="rbac-f-role" class="form-select">' + roleOptions('read_only_viewer') + '</select></div>' +
+      '<div class="modal-field"><div class="modal-label">Role *</div><select id="rbac-f-role" class="form-select" onchange="rbacRefreshExtraRoles()">' + roleOptions('read_only_viewer') + '</select></div>' +
+      extraRolesPickerHtml('read_only_viewer', []) +
       regionPickerHtml(null) +
       '</div>' +
       '<div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="rbacSaveEmployee(null)">Create Employee</button></div>'
@@ -6296,7 +6343,8 @@ async function saveOtpSettings() {
       mfInput('Phone', 'rbac-f-phone', 'text', e.phone) + mfRaw('Employee ID', '<code>' + esc(e.employeeId || '—') + '</code>') +
       mfInput('Designation', 'rbac-f-desig', 'text', e.designation) + mfInput('Department', 'rbac-f-dept', 'text', e.department) +
       mfInput('Profile Picture URL', 'rbac-f-photo', 'text', e.photoURL) +
-      '<div class="modal-field"><div class="modal-label">Role</div><select id="rbac-f-role" class="form-select"' + (canEdit ? '' : ' disabled') + '>' + roleOptions(e.role) + '</select></div>' +
+      '<div class="modal-field"><div class="modal-label">Role</div><select id="rbac-f-role" class="form-select"' + (canEdit ? ' onchange="rbacRefreshExtraRoles()"' : ' disabled') + '>' + roleOptions(e.role) + '</select></div>' +
+      extraRolesPickerHtml(e.role, Array.isArray(e.extraRoleIds) ? e.extraRoleIds : [], !canEdit) +
       regionPickerHtml(e.assignedRegions) +
       mf('Created', e.createdAt ? fDate(e.createdAt) : '—') + mf('Last Login', e.lastLogin ? fDate(e.lastLogin) : 'Never') +
       mf('Password Changed', e.passwordChangedAt ? fDate(e.passwordChangedAt) : 'Never') +
@@ -6333,10 +6381,12 @@ async function saveOtpSettings() {
     if (!targetEmail) return showToast('Email is required', 'error');
     if (!id && !/.+@.+\..+/.test(targetEmail)) return showToast('Enter a valid email', 'error');
     if (!name) return showToast('Name is required', 'error');
+    const extraRoleIds = readExtraRoles();
     const profile = {
       name, phone: val('rbac-f-phone'),
       designation: val('rbac-f-desig'), department: val('rbac-f-dept'),
       photoURL: val('rbac-f-photo'), assignedRegions: readRegionPicker(),
+      extraRoleIds,
     };
     try {
       if (!id) {
@@ -6344,7 +6394,7 @@ async function saveOtpSettings() {
         const tempPass = val('rbac-f-temppass');
         if (!tempPass || tempPass.length < 6) return showToast('Temporary password must be at least 6 characters', 'error');
         const res = await callFn('createEmployee', { email: targetEmail, password: tempPass, role, profile, regions: profile.assignedRegions });
-        logAudit('Create employee', name + ' (' + targetEmail + ') → ' + role, 'user_role_management', null, { role, employeeId: res && res.employeeId });
+        logAudit('Create employee', name + ' (' + targetEmail + ') → ' + role + (extraRoleIds.length ? ' + ' + extraRoleIds.length + ' more' : ''), 'user_role_management', null, { role, extraRoleIds, employeeId: res && res.employeeId });
         closeModal(); renderEmployees();
         showModal(
           '<div class="modal-header"><div class="modal-title">✅ Employee Created</div><button class="modal-close" onclick="closeModal()">×</button></div>' +
@@ -6358,7 +6408,7 @@ async function saveOtpSettings() {
         // EDIT — role/profile only.
         const before = RBAC.employees.find(x => x.id === id) || {};
         await callFn('setAdminRole', { email: targetEmail, role, profile });
-        logAudit('Update employee', name + ' (' + targetEmail + ') → ' + role, 'user_role_management', { role: before.role }, { role });
+        logAudit('Update employee', name + ' (' + targetEmail + ') → ' + role + (extraRoleIds.length ? ' + ' + extraRoleIds.length + ' more' : ''), 'user_role_management', { role: before.role, extraRoleIds: before.extraRoleIds || [] }, { role, extraRoleIds });
         showToast('✅ Employee saved', 'success'); closeModal(); renderEmployees();
       }
     } catch (e) { showToast('Error: ' + (e.message || 'save failed'), 'error'); }
