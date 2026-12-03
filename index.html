@@ -481,6 +481,7 @@ code { font-family: 'JetBrains Mono', 'Courier New', monospace; background: var(
       <span id="login-btn-text">Sign In to Dashboard</span>
     </button>
     <div class="login-foot">
+      <a href="#" id="forgot-pw-link" style="color:var(--primary);font-weight:600;text-decoration:none">Forgot password?</a><br/><br/>
       Authorised personnel only · All activity is logged.<br/>
       Trouble signing in? Contact your <b>system administrator</b>.
     </div>
@@ -1340,6 +1341,41 @@ document.getElementById('login-btn').addEventListener('click', async () => {
           .catch(() => {});
       } catch (_) {}
     });
+});
+
+// Self-service password reset. Previously the portal had NO reset flow at all —
+// an admin who forgot their password could only "contact the administrator".
+// Accepts an email OR an Employee ID (resolved via the same Cloud Function as
+// login). Always shows the same generic confirmation so a valid account can't
+// be enumerated, and reminds the user to check Spam (Firebase's default sender
+// is frequently filtered there).
+document.getElementById('forgot-pw-link').addEventListener('click', async (ev) => {
+  ev.preventDefault();
+  const errBox = document.getElementById('login-error');
+  const idInput = document.getElementById('admin-email').value.trim();
+  errBox.style.display = 'none';
+  if (!idInput) {
+    errBox.style.color = '';
+    errBox.textContent = 'Enter your email or Employee ID above first, then tap "Forgot password?".';
+    errBox.style.display = 'block';
+    return;
+  }
+  let email = idInput;
+  if (!idInput.includes('@')) {
+    try {
+      const r = await firebase.app().functions('us-central1').httpsCallable('resolveEmployeeEmail')({ identifier: idInput });
+      email = (r.data && r.data.email) || '';
+    } catch (e) { email = ''; }
+  }
+  const done = () => {
+    errBox.style.color = 'var(--success, #16a34a)';
+    errBox.textContent = '✅ If an account exists for that email, a password-reset link is on its way. Check your inbox — and your Spam/Promotions folder, as it can land there.';
+    errBox.style.display = 'block';
+  };
+  // If an Employee ID didn't resolve, still show the generic message (no leak).
+  if (!email) { done(); return; }
+  try { await auth.sendPasswordResetEmail(email); } catch (_) { /* generic either way */ }
+  done();
 });
 
 // Enter submits from either field — expected behaviour in any admin console.
@@ -2610,7 +2646,10 @@ function resolveUserName(u) {
   if (u.role === 'helper') {
     const h = helpers.find(x => x.id === u.id);
     const hn = h && (h.name || h.fullName);
-    return { name: hn || 'Helper account', tag: 'Helper' };
+    // No name exists anywhere for a profile-less helper shell (never completed
+    // onboarding) — fall back to the phone, then the public ID, so the row still
+    // carries a human-recognizable handle instead of a generic label.
+    return { name: hn || u.phone || u.publicId || 'Helper account', tag: 'Helper' };
   }
   if (u.onboardingCompleted === false) return { name: 'Signup incomplete', tag: 'incomplete' };
   return { name: 'Unnamed', tag: '' };
