@@ -2184,7 +2184,9 @@ function loadAll() {
   initUnreadObservers();     // auto-decorate category tables on render
 
   // ── users ──
-  unsubscribers.push(db.collection('users').orderBy('createdAt','desc').limit(1500).onSnapshot(snap => {
+  // No server-side orderBy — see the helpers listener below: orderBy('createdAt')
+  // drops any doc without that field. Load all and sort client-side instead.
+  unsubscribers.push(db.collection('users').limit(1500).onSnapshot(snap => {
     users = snap.docs.map(d => ({ id: d.id, ...d.data() }))
       .sort((a, b) => msOf(b.createdAt) - msOf(a.createdAt));
     if (!userState) populateDistrictsForFilter('user', '');
@@ -2193,7 +2195,12 @@ function loadAll() {
   }, err => console.log('users listener error:', err)));
 
   // ── helpers (also drives Verification page since it filters helpers) ──
-  unsubscribers.push(db.collection('helpers').orderBy('createdAt','desc').limit(1500).onSnapshot(snap => {
+  // NOTE: no server-side orderBy('createdAt'). A Firestore orderBy SILENTLY drops
+  // any doc missing that field, and ~1/3 of helper docs have no createdAt — they
+  // were vanishing from the portal entirely (invisible in Helpers/Verification and
+  // unlinkable from their user row). Fetch all (count << 1500) and sort client-side,
+  // where msOf() already treats a missing date as 0.
+  unsubscribers.push(db.collection('helpers').limit(1500).onSnapshot(snap => {
     helpers = snap.docs.map(d => ({ id: d.id, ...d.data() }))
       .sort((a, b) => msOf(b.createdAt) - msOf(a.createdAt));
     setBadge('badge-helpers', helpers.filter(h => (h.status||'pending') === 'pending').length);
