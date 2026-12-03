@@ -2599,6 +2599,23 @@ function kpiSecondaryRow(pairs) {
 }
 
 // ── Users (Pan-India) ──
+// Resolve a display identity for a user-collection doc. Many rows render blank
+// because the `users` collection also holds (a) the user-side shell doc every
+// HELPER account gets under the dual-account model — the real name lives on the
+// matching `helpers` record, not here — and (b) people who verified their phone
+// but never finished onboarding (no name yet). Pull the helper's name from the
+// loaded `helpers` array and tag it; mark unfinished signups explicitly.
+function resolveUserName(u) {
+  if (u.name) return { name: u.name, tag: '' };
+  if (u.role === 'helper') {
+    const h = helpers.find(x => x.id === u.id);
+    const hn = h && (h.name || h.fullName);
+    return { name: hn || 'Helper account', tag: 'Helper' };
+  }
+  if (u.onboardingCompleted === false) return { name: 'Signup incomplete', tag: 'incomplete' };
+  return { name: 'Unnamed', tag: '' };
+}
+
 function renderUsers() {
   renderUsersStats();
   let f = users;
@@ -2620,6 +2637,9 @@ function renderUsers() {
   if (userSearchText) {
     f = f.filter(u =>
       (u.name||'').toLowerCase().includes(userSearchText) ||
+      // Also match the resolved display name (helper accounts carry their name
+      // on the helpers record, not here) so search finds them too.
+      (resolveUserName(u).name||'').toLowerCase().includes(userSearchText) ||
       // Public ID — the unambiguous handle when names collide.
       (u.publicId||'').toLowerCase().includes(userSearchText) ||
       (u.phone||'').toLowerCase().includes(userSearchText) ||
@@ -2641,11 +2661,15 @@ function renderUsers() {
       const statusBadge = u.isBlocked ? '<span class="badge badge-blocked">🚫 Blocked</span>' :
         u.isSuspended ? '<span class="badge badge-suspended">⚠️ Suspended</span>' :
         u.isVerified ? '<span class="badge badge-verified">✅ Verified</span>' : '<span class="badge badge-active">Active</span>';
-      const initials = (u.name || u.phone || '?').substring(0, 2).toUpperCase();
+      const idn = resolveUserName(u);
+      const initials = ((u.name || (idn.tag === 'Helper' && idn.name !== 'Helper account' ? idn.name : '') || u.phone || '?')).substring(0, 2).toUpperCase();
+      const nameHtml = idn.tag === 'incomplete'
+        ? `<span style="color:var(--text-mute);font-style:italic">${esc(idn.name)}</span>`
+        : `${esc(idn.name)}${idn.tag === 'Helper' ? ' <span class="badge" style="font-size:9px;padding:1px 6px;background:var(--purple,#7c3aed);color:#fff">Helper</span>' : ''}`;
       const locText = u.district || u.city ? `<div>📍 ${esc(u.district || u.city)}</div><div style="font-size:11px;color:var(--text-mute)">${esc(u.state || '')}</div>` : '—';
       return `<tr>
         <td><input type="checkbox" class="checkbox" data-uid="${esc(u.id)}" ${selectedUsers.has(u.id) ? 'checked' : ''}/></td>
-        <td><div class="user-cell"><div class="user-avatar">${esc(initials)}</div><div class="user-info"><div class="user-name">${esc(u.name || 'Unnamed')}</div><div class="user-meta"><code>${esc(u.id.slice(0,12))}</code></div></div></div></td>
+        <td><div class="user-cell"><div class="user-avatar">${esc(initials)}</div><div class="user-info"><div class="user-name">${nameHtml}</div><div class="user-meta"><code>${esc(u.id.slice(0,12))}</code></div></div></div></td>
         <td>${esc(u.phone || '—')}</td>
         <td>${locText}</td>
         <td>${statusBadge}</td>
