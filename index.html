@@ -2208,6 +2208,10 @@ function loadAll() {
     if (!helperState) populateDistrictsForFilter('helper', '');
     renderHelpers();
     renderVerification();
+    // The Users tab borrows helper names (resolveUserName links helper<->user),
+    // so it must re-render when helpers load/change — otherwise user rows that
+    // rendered before this stream arrived stay stuck on the phone fallback.
+    renderUsers();
     updateOverviewMaybe();
   }, err => console.log('helpers listener error:', err)));
 
