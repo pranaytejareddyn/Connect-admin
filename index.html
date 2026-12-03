@@ -2693,7 +2693,12 @@ function resolveHelperName(h) {
   const u = (hp && (typeof users !== 'undefined' ? users : []).find(x => digits(x.phone) === hp)) ||
             (typeof users !== 'undefined' ? users : []).find(x => x.id === h.id);
   if (u && u.name) return { name: u.name };
-  return { name: h.phone || h.publicId || 'Unnamed' };
+  if (h.phone) return { name: h.phone };
+  // No phone field either — these accounts' doc id is `test_<phone digits>`, so
+  // surface the real phone from the id instead of the opaque public ID.
+  const m = /^test_(\d{6,})$/.exec(h.id || '');
+  if (m) return { name: '+' + m[1] };
+  return { name: h.publicId || 'Unnamed' };
 }
 
 function renderUsers() {
