@@ -2191,6 +2191,10 @@ function loadAll() {
       .sort((a, b) => msOf(b.createdAt) - msOf(a.createdAt));
     if (!userState) populateDistrictsForFilter('user', '');
     renderUsers();
+    // Helpers/Verification borrow names from user docs (resolveHelperName), so
+    // they must re-render when the users stream loads/changes too.
+    renderHelpers();
+    renderVerification();
     updateOverviewMaybe();
   }, err => console.log('users listener error:', err)));
 
@@ -2677,6 +2681,19 @@ function resolveUserName(u) {
   if (u.role === 'helper' || h) return { name: u.phone || u.publicId || 'Helper account', tag: 'Helper' };
   if (u.onboardingCompleted === false) return { name: 'Signup incomplete', tag: 'incomplete' };
   return { name: 'Unnamed', tag: '' };
+}
+
+// Mirror of resolveUserName for the Helpers tab: if a helper record has no name
+// (several real accounts never stored one on the helper doc), borrow it from the
+// person's USER profile — linked by phone then ID — else fall back to phone/ID.
+function resolveHelperName(h) {
+  if (h.name || h.fullName) return { name: h.name || h.fullName };
+  const digits = s => (s || '').replace(/\D/g, '');
+  const hp = digits(h.phone);
+  const u = (hp && (typeof users !== 'undefined' ? users : []).find(x => digits(x.phone) === hp)) ||
+            (typeof users !== 'undefined' ? users : []).find(x => x.id === h.id);
+  if (u && u.name) return { name: u.name };
+  return { name: h.phone || h.publicId || 'Unnamed' };
 }
 
 function renderUsers() {
@@ -3339,9 +3356,10 @@ function renderHelpers() {
         partVerified ? '<span class="badge badge-warning">⚠ Partial</span>' :
         '<span class="badge badge-unverified">—</span>';
       const online = h.isOnline ? ' 🟢' : '';
-      const initials = (h.name || '?').substring(0, 2).toUpperCase();
+      const hDisplayName = resolveHelperName(h).name;
+      const initials = (hDisplayName || '?').substring(0, 2).toUpperCase();
       return `<tr>
-        <td><div class="user-cell"><div class="user-avatar" style="background:var(--purple)">${esc(initials)}</div><div class="user-info"><div class="user-name">${esc(h.name || 'Unnamed')}${online}</div><div class="user-meta">${esc((h.skills||[]).slice(0,2).join(', ') || '—')}</div></div></div></td>
+        <td><div class="user-cell"><div class="user-avatar" style="background:var(--purple)">${esc(initials)}</div><div class="user-info"><div class="user-name">${esc(hDisplayName)}${online}</div><div class="user-meta">${esc((h.skills||[]).slice(0,2).join(', ') || '—')}</div></div></div></td>
         <td>${esc(h.phone || '—')}</td>
         <td><div style="font-weight:600">${esc(h.district || h.city || '—')}</div><div style="font-size:11px;color:var(--text-mute)">${esc(h.state || '—')}</div></td>
         <td>${h.rating ? `⭐ ${Number(h.rating).toFixed(1)} <span style="color:var(--text-mute);font-size:11px">(${esc(h.totalRatings||0)})</span>` : '—'}</td>
@@ -3589,7 +3607,7 @@ function viewHelper(id) {
       <div style="display:flex;gap:16px;align-items:center;padding:16px;background:var(--bg-alt);border-radius:12px;margin-bottom:16px">
         ${headerAvatar}
         <div style="flex:1;min-width:0">
-          <div style="font-size:20px;font-weight:800;color:var(--text);margin-bottom:4px">${esc(h.name || 'Unnamed')}</div>
+          <div style="font-size:20px;font-weight:800;color:var(--text);margin-bottom:4px">${esc(resolveHelperName(h).name)}</div>
           <div style="font-size:13px;color:var(--text-sec);margin-bottom:6px">${esc(h.phone || '—')} · <code>${esc(h.id.slice(0,12))}</code></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             ${h.isBlocked ? '<span class="badge badge-blocked">🚫 Blocked</span>' :
