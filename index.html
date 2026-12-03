@@ -2641,16 +2641,29 @@ function kpiSecondaryRow(pairs) {
 // matching `helpers` record, not here — and (b) people who verified their phone
 // but never finished onboarding (no name yet). Pull the helper's name from the
 // loaded `helpers` array and tag it; mark unfinished signups explicitly.
+// Find the helper profile that belongs to the same person as a user doc.
+// Dual-account is "one phone = one person", so link primarily by PHONE (robust
+// even when the helper and user docs don't share an exact document ID), and
+// fall back to an ID match. Phones are compared on digits only.
+function helperForUser(u) {
+  if (!helpers || !helpers.length) return null;
+  const digits = s => (s || '').replace(/\D/g, '');
+  const up = digits(u.phone);
+  return (up && helpers.find(h => digits(h.phone) === up)) ||
+         helpers.find(h => h.id === u.id) || null;
+}
+
 function resolveUserName(u) {
+  // A name the person deliberately set on their USER profile always wins — if a
+  // helper edits their name as a user, that override shows here.
   if (u.name) return { name: u.name, tag: '' };
-  if (u.role === 'helper') {
-    const h = helpers.find(x => x.id === u.id);
-    const hn = h && (h.name || h.fullName);
-    // No name exists anywhere for a profile-less helper shell (never completed
-    // onboarding) — fall back to the phone, then the public ID, so the row still
-    // carries a human-recognizable handle instead of a generic label.
-    return { name: hn || u.phone || u.publicId || 'Helper account', tag: 'Helper' };
-  }
+  // Otherwise borrow the name from their helper profile (linked by phone/ID), so
+  // a helper who also appears as a user shows their helper name instead of blank.
+  const h = helperForUser(u);
+  const hn = h && (h.name || h.fullName);
+  if (hn) return { name: hn, tag: 'Helper' };
+  // No name anywhere (and it IS a helper account) — fall back to a real handle.
+  if (u.role === 'helper' || h) return { name: u.phone || u.publicId || 'Helper account', tag: 'Helper' };
   if (u.onboardingCompleted === false) return { name: 'Signup incomplete', tag: 'incomplete' };
   return { name: 'Unnamed', tag: '' };
 }
