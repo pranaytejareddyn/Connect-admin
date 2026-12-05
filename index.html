@@ -2804,6 +2804,8 @@ function userVerificationBadge(status) {
     submitted:  '<span class="badge badge-warning">📤 Submitted — pending admin review</span>',
     verified:   '<span class="badge badge-success">✅ Verified</span>',
     rejected:   '<span class="badge badge-danger">❌ Rejected</span>',
+    info_requested: '<span class="badge badge-warning">❓ Info requested — awaiting resubmission</span>',
+    resubmitted: '<span class="badge badge-resubmitted">🔄 Resubmitted — pending admin review</span>',
     skipped:    '<span class="badge badge-secondary">⏭️ Skipped — user can verify later</span>',
     incomplete: '<span class="badge badge-warning">⚠️ Incomplete</span>',
   };
@@ -3146,6 +3148,7 @@ function viewUser(id) {
       ${mfRaw('Status', userVerificationBadge(vStatus))}
       ${u.verificationSubmittedAt ? mf('Submitted', fDate(u.verificationSubmittedAt)) : ''}
       ${u.verifiedAt ? mf('Verified', fDate(u.verifiedAt) + (u.verifiedBy ? ' by ' + u.verifiedBy : '')) : ''}
+      ${u.verificationInfoRequest ? mfRaw('Info requested', `<div style="background:var(--info-light);padding:8px 10px;border-radius:8px;border-left:3px solid var(--info);font-size:12px">${esc(u.verificationInfoRequest)}${u.verificationInfoRequestedAt ? '<div style="color:var(--text-mute);margin-top:3px">' + fDate(u.verificationInfoRequestedAt) + (u.verificationInfoRequestedBy ? ' · ' + esc(u.verificationInfoRequestedBy) : '') + '</div>' : ''}</div>`) : ''}
       ${verifDocsHtml}
       <div class="modal-section-header">Account</div>
       ${mf('Status', u.isBlocked ? '🚫 Blocked' : u.isSuspended ? '⚠️ Suspended' : u.isVerified ? '✅ Verified & Active' : 'Active')}
@@ -3160,6 +3163,7 @@ function viewUser(id) {
       <button class="btn btn-ghost" onclick="closeModal()">Close</button>
       ${canActOnVerification ? `
         <button class="btn btn-success btn-sm" onclick="verifyUser(${jsArg(u.id)}, true)">✓ Approve Verification</button>
+        <button class="btn btn-warning btn-sm" onclick="requestUserVerificationInfo(${jsArg(u.id)})">❓ Request More Info</button>
         <button class="btn btn-danger btn-sm" onclick="verifyUser(${jsArg(u.id)}, false)">✗ Reject Verification</button>
       ` : ''}
       <button class="btn btn-warning btn-sm" onclick="userAction(${jsArg(u.id)},'warn')">⚠️ Warn</button>
@@ -3213,6 +3217,41 @@ function verifyUser(id, approve) {
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     });
     showToast(`✅ User verification ${approve ? 'approved' : 'rejected'}. User notified.`, 'success');
+    closeModal();
+    renderUsers();
+    updateOverview();
+  }).catch(e => showToast('Error: ' + e.message, 'error'));
+}
+
+// Ask a user for more information on their verification submission. Mirrors the
+// helper flow (reviewHelperVerification '...','info'): sets verificationStatus
+// to 'info_requested', records the note, and notifies the user. Their app shows
+// the note on the Verify Account screen and lets them resubmit documents.
+function requestUserVerificationInfo(id) {
+  const u = users.find(x => x.id === id); if (!u) return;
+  const note = prompt(`What additional information or documents do you need from ${u.name || u.phone}?\n\nThis message is shown to the user when they open Verify Account.`);
+  if (note === null) return;                 // cancelled
+  if (!note.trim()) { showToast('Please specify what information is needed', 'error'); return; }
+
+  const updates = {
+    verificationStatus: 'info_requested',
+    verificationInfoRequest: note.trim(),
+    verificationInfoRequestedAt: firebase.firestore.FieldValue.serverTimestamp(),
+    verificationInfoRequestedBy: currentAdmin.email || 'Admin',
+  };
+  db.collection('users').doc(id).update(updates).then(() => {
+    Object.assign(u, updates);
+    logAudit('request user verification info', `${u.name || u.phone} (${id.slice(0,8)})`);
+    db.collection('notifications').add({
+      userId: id,
+      type: 'verification',
+      title: '❓ More Information Needed',
+      body: `Please resubmit your verification. ${note.trim()}`,
+      data: { screen: 'UserVerification' },
+      read: false,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    });
+    showToast('❓ Requested more info from user. User notified.', 'success');
     closeModal();
     renderUsers();
     updateOverview();
